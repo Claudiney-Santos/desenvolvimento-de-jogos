@@ -96,7 +96,7 @@ PathFind::findPath(const Vector2D &startWorld,
         continue;
       }
       if (n.dr != 0 && n.dc != 0) {
-        if (!walkable(row + n.dr, col) || !walkable(row, col + n.dc)) {
+        if (!walkable(col, row + n.dr) || !walkable(col + n.dc, row)) {
           continue;
         }
       }

@@ -44,7 +44,7 @@ inline constexpr float PROJECTILE_SPEED     = 480.0f;
 
 inline constexpr float WIND_CALM_SECONDS    = 5.0f;
 inline constexpr float WIND_GUST_SECONDS    = 3.0f;
-inline constexpr float WIND_FORCE           = 240.0f;
+inline constexpr float WIND_FORCE           = 1500.0f;
 inline constexpr float CRATE_MAX_SPEED      = 150.0f;
 inline constexpr float CRATE_FRICTION       = 700.0f;
 

@@ -298,10 +298,10 @@ void setupWorld(Game::Impl& g) {
     collectRooms(g.dungeon->root.get(), rooms);
     shuffleRooms(g, rooms);
 
-    // Wind: two rooms + the first corridor, gusting intermittently.
+    // Wind: a few rooms + the first corridor, gusting intermittently.
     g.wind.reset();
     g.wind.clearRegions();
-    const std::size_t windRooms = std::min<std::size_t>(2, rooms.size());
+    const std::size_t windRooms = std::min<std::size_t>(4, rooms.size());
     for (std::size_t i = 0; i < windRooms; ++i) {
         g.wind.addRegion(rectToWorldAABB(rooms[i]));
     }
@@ -309,26 +309,28 @@ void setupWorld(Game::Impl& g) {
         g.wind.addRegion(rectToWorldAABB(g.dungeon->corridors.front()));
     }
 
-    // Fixed obstacles (block projectiles and movement) in some rooms.
-    g.fixedObstacles.clear();
-    const std::size_t fixedCount = std::min<std::size_t>(6, rooms.size());
-    for (std::size_t i = 0; i < fixedCount; ++i) {
-        Entity o;
-        o.id = g.nextId++;
-        o.body.position = roomCenter(g.tileMap, rooms[i]);
-        o.collision.halfExtents = Vector2D{TILE_SIZE * 0.5f, TILE_SIZE * 0.5f};
-        g.fixedObstacles.push_back(o);
-    }
-
-    // Moving obstacles (crates dragged by the wind) in other rooms.
+    // Moving obstacles (crates dragged by the wind): one per wind room, so
+    // every crate actually lives inside a wind region.
     g.crates.clear();
-    const std::size_t crateCount = std::min<std::size_t>(4, rooms.size() - fixedCount);
+    const std::size_t crateCount = windRooms;
     for (std::size_t i = 0; i < crateCount; ++i) {
         Entity c;
         c.id = g.nextId++;
-        c.body.position = roomCenter(g.tileMap, rooms[fixedCount + i]);
+        c.body.position = roomCenter(g.tileMap, rooms[i]);
         c.collision.halfExtents = Vector2D{TILE_SIZE * 0.5f, TILE_SIZE * 0.5f};
         g.crates.push_back(c);
+    }
+
+    // Fixed obstacles (block projectiles and movement) in the other rooms,
+    // outside the wind regions.
+    g.fixedObstacles.clear();
+    const std::size_t fixedCount = std::min<std::size_t>(4, rooms.size() - crateCount);
+    for (std::size_t i = 0; i < fixedCount; ++i) {
+        Entity o;
+        o.id = g.nextId++;
+        o.body.position = roomCenter(g.tileMap, rooms[crateCount + i]);
+        o.collision.halfExtents = Vector2D{TILE_SIZE * 0.5f, TILE_SIZE * 0.5f};
+        g.fixedObstacles.push_back(o);
     }
 
     // Player.

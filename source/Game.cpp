@@ -205,6 +205,7 @@ struct Game::Impl {
     float playerShootCooldown{0.0f};
     float doublePointsTimer{0.0f};
     Vector2D playerFacing{1.0f, 0.0f};
+    Vector2D playerInput{0.0f, 0.0f};
 };
 
 namespace {
@@ -481,6 +482,7 @@ void updatePlayer(Game::Impl& g, float dt) {
     if (sf::Keyboard::isKeyPressed(sf::Keyboard::Down) || sf::Keyboard::isKeyPressed(sf::Keyboard::S)) {
         move.y += 1.0f;
     }
+    g.playerInput = move;
     if (move.length_squared() > EPSILON) {
         g.playerFacing = move.normalized();
         g.player.body.acceleration = move * cfg::PLAYER_ACCEL;
@@ -627,16 +629,36 @@ void updateEnemies(Game::Impl& g, float dt) {
 }
 
 void updateCrates(Game::Impl& g, float dt) {
+    const bool playerPushing = g.player.active && g.playerInput.length_squared() > EPSILON;
+    const Vector2D pushDir = playerPushing ? g.playerInput.normalized() : Vector2D{0.0f, 0.0f};
+
     for (Entity& c : g.crates) {
         if (!c.active) {
             continue;
         }
-        const Vector2D windAccel = g.wind.accelerationAt(c.body.position);
-        if (windAccel.length_squared() > EPSILON) {
-            c.body.acceleration = windAccel * cfg::WIND_FORCE;
+        // The player can push a crate very slowly (wind and friction are
+        // suspended while the crate is being pushed). The player's own
+        // movement is blocked by crate AABBs, so the boxes never overlap:
+        // use a small contact margin instead, and require the input to
+        // point towards the crate.
+        AABB reach = g.player.bounds();
+        reach.min.x -= cfg::PLAYER_PUSH_RANGE;
+        reach.min.y -= cfg::PLAYER_PUSH_RANGE;
+        reach.max.x += cfg::PLAYER_PUSH_RANGE;
+        reach.max.y += cfg::PLAYER_PUSH_RANGE;
+        const Vector2D toCrate = c.body.position - g.player.body.position;
+        const bool pushed = playerPushing && c.bounds().intersects(reach) &&
+                            pushDir.dot(toCrate) > 0.0f;
+        if (pushed) {
+            c.body.acceleration = pushDir * cfg::PLAYER_PUSH_FORCE;
         } else {
-            c.body.acceleration = Vector2D{0.0f, 0.0f};
-            applyFriction(c.body, cfg::CRATE_FRICTION, dt);
+            const Vector2D windAccel = g.wind.accelerationAt(c.body.position);
+            if (windAccel.length_squared() > EPSILON) {
+                c.body.acceleration = windAccel * cfg::WIND_FORCE;
+            } else {
+                c.body.acceleration = Vector2D{0.0f, 0.0f};
+                applyFriction(c.body, cfg::CRATE_FRICTION, dt);
+            }
         }
         moveBody(c, dt, g.tileMap, obstacleBounds(g, c.id));
         clampSpeed(c.body, cfg::CRATE_MAX_SPEED);

@@ -119,6 +119,17 @@ void clampSpeed(RigidBody2D& body, float maxSpeed) {
     }
 }
 
+/// Linear deceleration along the current velocity, down to a full stop.
+void applyFriction(RigidBody2D& body, float friction, float dt) {
+    const float speed = body.velocity.length();
+    if (speed <= EPSILON) {
+        body.velocity = Vector2D{0.0f, 0.0f};
+        return;
+    }
+    const Vector2D dir = body.velocity / speed;
+    body.velocity = dir * std::max(0.0f, speed - friction * dt);
+}
+
 void collectRooms(const BSPNode* node, std::vector<Rect>& out) {
     if (node == nullptr) {
         return;
@@ -470,9 +481,11 @@ void updatePlayer(Game::Impl& g, float dt) {
     }
     if (move.length_squared() > EPSILON) {
         g.playerFacing = move.normalized();
+        g.player.body.acceleration = move * cfg::PLAYER_ACCEL;
+    } else {
+        g.player.body.acceleration = Vector2D{0.0f, 0.0f};
+        applyFriction(g.player.body, cfg::PLAYER_FRICTION, dt);
     }
-
-    g.player.body.acceleration = move * cfg::PLAYER_ACCEL;
     g.player.body.acceleration += g.wind.accelerationAt(g.player.body.position) * cfg::WIND_FORCE;
 
     moveBody(g.player, dt, g.tileMap, obstacleBounds(g));
@@ -598,7 +611,12 @@ void updateEnemies(Game::Impl& g, float dt) {
             move = wander(g, e, dt);
         }
 
-        e.npc.body.acceleration = move * cfg::ENEMY_ACCEL;
+        if (move.length_squared() > EPSILON) {
+            e.npc.body.acceleration = move * cfg::ENEMY_ACCEL;
+        } else {
+            e.npc.body.acceleration = Vector2D{0.0f, 0.0f};
+            applyFriction(e.npc.body, cfg::ENEMY_FRICTION, dt);
+        }
         e.npc.body.acceleration += g.wind.accelerationAt(e.npc.body.position) * cfg::WIND_FORCE;
         moveBody(e.npc, dt, g.tileMap, blockers);
         clampSpeed(e.npc.body, cfg::ENEMY_MAX_SPEED);
@@ -611,7 +629,13 @@ void updateCrates(Game::Impl& g, float dt) {
         if (!c.active) {
             continue;
         }
-        c.body.acceleration = g.wind.accelerationAt(c.body.position) * cfg::WIND_FORCE;
+        const Vector2D windAccel = g.wind.accelerationAt(c.body.position);
+        if (windAccel.length_squared() > EPSILON) {
+            c.body.acceleration = windAccel * cfg::WIND_FORCE;
+        } else {
+            c.body.acceleration = Vector2D{0.0f, 0.0f};
+            applyFriction(c.body, cfg::CRATE_FRICTION, dt);
+        }
         moveBody(c, dt, g.tileMap, obstacleBounds(g, c.id));
         clampSpeed(c.body, cfg::CRATE_MAX_SPEED);
         clampToMap(g, c.body.position);

@@ -32,8 +32,10 @@ inline constexpr int   POINTS_PER_KILL = 10;
 
 inline constexpr float PLAYER_ACCEL         = 1600.0f;
 inline constexpr float PLAYER_MAX_SPEED     = 230.0f;
+inline constexpr float PLAYER_FRICTION      = 1400.0f;
 inline constexpr float ENEMY_ACCEL          = 900.0f;
 inline constexpr float ENEMY_MAX_SPEED      = 135.0f;
+inline constexpr float ENEMY_FRICTION       = 900.0f;
 inline constexpr float ENEMY_SHOOT_RANGE    = 340.0f;
 inline constexpr float ENEMY_SHOOT_COOLDOWN = 1.1f;
 inline constexpr float PLAYER_SHOOT_COOLDOWN = 0.30f;
@@ -44,6 +46,7 @@ inline constexpr float WIND_CALM_SECONDS    = 5.0f;
 inline constexpr float WIND_GUST_SECONDS    = 3.0f;
 inline constexpr float WIND_FORCE           = 240.0f;
 inline constexpr float CRATE_MAX_SPEED      = 150.0f;
+inline constexpr float CRATE_FRICTION       = 700.0f;
 
 inline constexpr float DOUBLE_POINTS_SECONDS = 10.0f;
 inline constexpr float DROP_CHANCE           = 0.5f;

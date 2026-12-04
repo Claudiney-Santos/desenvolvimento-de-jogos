@@ -225,6 +225,7 @@ struct Game::Impl {
     float doublePointsTimer{0.0f};
     Vector2D playerFacing{1.0f, 0.0f};
     Vector2D playerInput{0.0f, 0.0f};
+    EntityId aimTarget{0};
 };
 
 namespace {
@@ -305,6 +306,7 @@ void setupWorld(Game::Impl& g) {
     g.playerShootCooldown = 0.0f;
     g.doublePointsTimer = 0.0f;
     g.playerFacing = Vector2D{1.0f, 0.0f};
+    g.aimTarget = 0;
 
     // Map.
     g.dungeon = std::make_unique<Dungeon2D>(cfg::MAP_TILES_W, cfg::MAP_TILES_H);
@@ -432,6 +434,55 @@ const Enemy* nearestEnemy(const Game::Impl& g) {
     return best;
 }
 
+/// The enemy locked by TAB, or nullptr while in automatic (nearest) mode.
+const Enemy* aimEnemy(const Game::Impl& g) {
+    for (const Enemy& e : g.enemies) {
+        if (e.npc.active && e.npc.id == g.aimTarget) {
+            return &e;
+        }
+    }
+    return nullptr;
+}
+
+/// Cycles the TAB lock among the active enemies by distance (nearest first).
+/// After the farthest enemy, the cycle returns to automatic mode.
+void cycleAimTarget(Game::Impl& g) {
+    std::vector<std::size_t> active;
+    for (std::size_t i = 0; i < g.enemies.size(); ++i) {
+        if (g.enemies[i].npc.active) {
+            active.push_back(i);
+        }
+    }
+    if (active.empty()) {
+        g.aimTarget = 0;
+        return;
+    }
+    const Vector2D ppos = g.player.body.position;
+    std::sort(active.begin(), active.end(), [&](std::size_t a, std::size_t b) {
+        return (g.enemies[a].npc.body.position - ppos).length_squared() <
+               (g.enemies[b].npc.body.position - ppos).length_squared();
+    });
+
+    // No current target (automatic mode or dead lock): pick the nearest.
+    std::size_t current = active.size(); // "not found" sentinel
+    for (std::size_t k = 0; k < active.size(); ++k) {
+        if (g.enemies[active[k]].npc.id == g.aimTarget) {
+            current = k;
+            break;
+        }
+    }
+    if (current == active.size()) {
+        g.aimTarget = g.enemies[active[0]].npc.id;
+        return;
+    }
+    // Farthest enemy: the next TAB returns to automatic mode.
+    if (current + 1 >= active.size()) {
+        g.aimTarget = 0;
+        return;
+    }
+    g.aimTarget = g.enemies[active[current + 1]].npc.id;
+}
+
 std::vector<AABB> obstacleBounds(const Game::Impl& g, EntityId exclude = 0) {
     std::vector<AABB> out;
     for (const Entity& o : g.fixedObstacles) {
@@ -517,7 +568,10 @@ void updatePlayer(Game::Impl& g, float dt) {
 
     if (g.playerShootCooldown <= 0.0f && sf::Keyboard::isKeyPressed(sf::Keyboard::Space)) {
         Vector2D dir = g.playerFacing;
-        const Enemy* target = nearestEnemy(g);
+        const Enemy* target = aimEnemy(g);
+        if (target == nullptr) {
+            target = nearestEnemy(g);
+        }
         if (target != nullptr) {
             const Vector2D delta = target->npc.body.position - g.player.body.position;
             if (delta.length() > EPSILON) {
@@ -994,6 +1048,9 @@ void handleEvents(Game::Impl& g) {
                 g.phase = Phase::Menu;
             }
         }
+        if (ev.key.code == sf::Keyboard::Tab && g.phase == Phase::Playing) {
+            cycleAimTarget(g);
+        }
     }
 }
 
@@ -1005,6 +1062,55 @@ void drawCenteredText(Game::Impl& g, const std::string& text, float y, unsigned 
     t.setOrigin(b.left + b.width * 0.5f, b.top + b.height * 0.5f);
     t.setPosition(cfg::WINDOW_WIDTH * 0.5f, y);
     g.window.draw(t);
+}
+
+/// Visual marker over the currently aimed enemy: an outline while the enemy
+/// is on screen, or an edge arrow (sized by distance) while off screen.
+/// Cyan = automatic aim (nearest), yellow = TAB-locked target.
+void drawAimIndicator(Game::Impl& g, float cx, float cy, float halfW, float halfH) {
+    const Enemy* target = aimEnemy(g);
+    const bool locked = (target != nullptr);
+    if (target == nullptr) {
+        target = nearestEnemy(g);
+    }
+    if (target == nullptr) {
+        return;
+    }
+    const sf::Color color = locked ? sf::Color(255, 235, 90) : sf::Color(150, 200, 220);
+
+    const float margin = 24.0f;
+    const Vector2D tpos = target->npc.body.position;
+    const float dx = tpos.x - cx;
+    const float dy = tpos.y - cy;
+
+    if (std::abs(dx) <= halfW - margin && std::abs(dy) <= halfH - margin) {
+        const AABB b = target->npc.bounds();
+        sf::RectangleShape shape(sf::Vector2f(b.max.x - b.min.x + 8.0f,
+                                              b.max.y - b.min.y + 8.0f));
+        shape.setPosition(b.min.x - 4.0f, b.min.y - 4.0f);
+        shape.setFillColor(sf::Color::Transparent);
+        shape.setOutlineColor(color);
+        shape.setOutlineThickness(3.0f);
+        g.window.draw(shape);
+        return;
+    }
+
+    // Off screen: arrow pinned to the view border, shrinking with distance.
+    const float dist = (tpos - g.player.body.position).length();
+    const float radius = 14.0f - 8.0f * std::clamp((dist - 200.0f) / 800.0f, 0.0f, 1.0f);
+    const float reachX = halfW - margin;
+    const float reachY = halfH - margin;
+    const float tx = std::abs(dx) > EPSILON ? reachX / std::abs(dx) : 1000.0f;
+    const float ty = std::abs(dy) > EPSILON ? reachY / std::abs(dy) : 1000.0f;
+    const float t = std::min(tx, ty);
+    const Vector2D marker = Vector2D{cx + dx * t, cy + dy * t};
+
+    sf::CircleShape arrow(radius, 3);
+    arrow.setOrigin(radius, radius);
+    arrow.setPosition(marker.x, marker.y);
+    arrow.setFillColor(color);
+    arrow.setRotation(std::atan2(dy, dx) * 180.0f / 3.14159265358979f + 90.0f);
+    g.window.draw(arrow);
 }
 
 void render(Game::Impl& g) {
@@ -1078,6 +1184,10 @@ void render(Game::Impl& g) {
     g.player.sprite.setPosition(g.player.body.position.x, g.player.body.position.y);
     g.window.draw(g.player.sprite);
 
+    if (g.phase == Phase::Playing) {
+        drawAimIndicator(g, cx, cy, halfW, halfH);
+    }
+
     // UI (default view).
     g.window.setView(g.window.getDefaultView());
     if (g.phase == Phase::Playing) {
@@ -1086,8 +1196,9 @@ void render(Game::Impl& g) {
     if (g.hasFont) {
         if (g.phase == Phase::Menu) {
             drawCenteredText(g, "SHOOTER TOP-DOWN", 200.0f, 64, sf::Color::White);
-            drawCenteredText(g, "Setas/WASD: mover    ESPACO: atirar", 330.0f, 24,
+            drawCenteredText(g, "Setas/WASD: mover    ESPACO: atirar", 320.0f, 24,
                              sf::Color(200, 200, 200));
+            drawCenteredText(g, "TAB: alternar mira", 352.0f, 24, sf::Color(200, 200, 200));
             drawCenteredText(g, "ENTER: comecar", 390.0f, 28, sf::Color(120, 220, 120));
         } else if (g.phase == Phase::GameOver) {
             drawCenteredText(g, "FIM DE JOGO", 200.0f, 64, sf::Color(235, 90, 90));

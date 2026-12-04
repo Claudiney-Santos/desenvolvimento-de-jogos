@@ -91,6 +91,25 @@ bool blockedBy(Entity& e, const TileMap& map, const std::vector<AABB>& blockers)
     return false;
 }
 
+/// True if the box overlaps a wall tile or leaves the map.
+bool aabbHitsWall(const AABB& box, const TileMap& map) {
+    int c1 = 0;
+    int r1 = 0;
+    int c2 = 0;
+    int r2 = 0;
+    map.toIndices(box.min, c1, r1);
+    map.toIndices(box.max, c2, r2);
+    for (int row = r1; row <= r2; ++row) {
+        for (int col = c1; col <= c2; ++col) {
+            if (col < 0 || row < 0 || col >= map.width() || row >= map.height() ||
+                map.isWall(col, row)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 /// Axis-separated wall/obstacle collision: integrate, then revert each axis
 /// that ended up inside a wall tile or a blocker.
 void moveBody(Entity& e, float dt, const TileMap& map, const std::vector<AABB>& blockers) {
@@ -813,7 +832,46 @@ void resolvePair(Game::Impl& g, const Thing& a, const Thing& b) {
         pickup(g, b.e, a);
         return;
     }
+
+    // Positional separation must never push a body into a wall: remember the
+    // previous positions and revert any body that ended up embedded.
+    const Vector2D prevA = a.e->body.position;
+    const Vector2D prevB = b.e->body.position;
+    const bool fixedA = (a.k == Kind::Fixed);
+    const bool fixedB = (b.k == Kind::Fixed);
     separate(a, b);
+    if (!fixedA && aabbHitsWall(a.e->bounds(), g.tileMap) &&
+        !aabbHitsWall(a.e->collision.bounds(prevA), g.tileMap)) {
+        a.e->body.position = prevA;
+    }
+    if (!fixedB && aabbHitsWall(b.e->bounds(), g.tileMap) &&
+        !aabbHitsWall(b.e->collision.bounds(prevB), g.tileMap)) {
+        b.e->body.position = prevB;
+    }
+}
+
+/// Safety net: if a body ended up inside a wall, nudge it back out in small
+/// steps along the four axes (fixes bodies stuck by old positional pushes).
+void escapeWalls(Game::Impl& g, Entity& e) {
+    if (!aabbHitsWall(e.bounds(), g.tileMap)) {
+        return;
+    }
+    const Vector2D original = e.body.position;
+    const float step = 4.0f;
+    for (int radius = 1; radius <= 16; ++radius) {
+        const float d = step * static_cast<float>(radius);
+        const Vector2D offsets[4] = {
+            Vector2D{d, 0.0f}, Vector2D{-d, 0.0f},
+            Vector2D{0.0f, d}, Vector2D{0.0f, -d}
+        };
+        for (const Vector2D& off : offsets) {
+            e.body.position = original + off;
+            if (!aabbHitsWall(e.bounds(), g.tileMap)) {
+                return;
+            }
+        }
+    }
+    e.body.position = original;
 }
 
 void resolveCollisions(Game::Impl& g) {
@@ -856,6 +914,19 @@ void resolveCollisions(Game::Impl& g) {
             continue;
         }
         resolvePair(g, ta, tb);
+    }
+
+    // Safety net: nobody may stay embedded inside a wall.
+    escapeWalls(g, g.player);
+    for (Enemy& e : g.enemies) {
+        if (e.npc.active) {
+            escapeWalls(g, e.npc);
+        }
+    }
+    for (Entity& c : g.crates) {
+        if (c.active) {
+            escapeWalls(g, c);
+        }
     }
 }
 
